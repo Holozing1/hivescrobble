@@ -240,6 +240,7 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 	public async finalize(
 		playSeconds: number,
 		song: ClonedSong,
+		watchedSeconds?: number,
 	): Promise<void> {
 		const key = song.metadata.startTimestamp;
 		const isLongForm =
@@ -261,9 +262,28 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 		const duration = song.getDuration() ?? 0;
 		const progress = duration > 0 ? playSeconds / duration : 0;
 
+		// Long-form measures progress by POSITION REACHED, not by wall-clock
+		// accumulated in the service worker. `playSeconds` is counted in memory
+		// by a timer Chrome is free to destroy: a film watched to the end across
+		// a worker restart reports the few minutes since the last restart, never
+		// clears 80%, and is silently dropped. `watchedSeconds` is the furthest
+		// point the player actually reached, re-derived from the page on every
+		// state update, so it survives that.
+		//
+		// max() of the two: a rewatch legitimately accumulates more wall-clock
+		// than the position ever reaches, and neither measure should be able to
+		// take away what the other already established.
+		const watched = Math.max(
+			playSeconds,
+			typeof watchedSeconds === 'number' && Number.isFinite(watchedSeconds)
+				? watchedSeconds
+				: 0,
+		);
+		const watchProgress = duration > 0 ? watched / duration : 0;
+
 		if (isLongForm) {
 			// Threshold gate — don't broadcast unwatched / abandoned views.
-			if (progress < 0.8) {
+			if (watchProgress < 0.8) {
 				return;
 			}
 
@@ -276,7 +296,7 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 			}
 			await this.markFinalized(contentKey);
 
-			const percentPlayed = Math.min(100, Math.round(progress * 100));
+			const percentPlayed = Math.min(100, Math.round(watchProgress * 100));
 			void this.broadcastScrobble(song, false, percentPlayed);
 			return;
 		}

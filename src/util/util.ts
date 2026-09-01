@@ -37,6 +37,38 @@ export const DEFAULT_SCROBBLE_PERCENT = 60;
  */
 export const MIN_TRACK_DURATION = 30;
 
+/**
+ * Ceiling on how long we will wait before marking a track scrobbled.
+ *
+ * The threshold was a bare percentage of duration, uncapped. At the default
+ * 60% that is 108s for a song but 27 minutes for a 45-minute episode and 72
+ * minutes for a two-hour film — and it is armed with a single `setTimeout`
+ * that has to survive, unbroken, for that entire span. The controller runs in
+ * the CONTENT SCRIPT, so the tab surviving is enough for music; but every
+ * long-form connector we ship (Netflix, Disney+, Max, Prime) is a single-page
+ * app that re-initialises the connector on internal navigation, and until the
+ * flag is set the controller never sends `hiveFinalize` at all — so the Hive
+ * long-form branch, and its 80% gate, are never reached.
+ *
+ * ⚠ WHAT IS MEASURED vs WHAT IS INFERRED. Measured: the extension has produced
+ * ZERO movie/episode scrobbles in the entire history of the database — 0 of
+ * 8,564 long-form rows, all of which came from imports or manual logging —
+ * against thousands of songs from the same code path. INFERRED: that the
+ * uncapped timer is why. It was not reproduced end to end against a real
+ * Netflix session, and "nobody has ever used those four connectors" remains a
+ * live alternative explanation for the zero.
+ *
+ * The cap is worth making either way: 240s is the actual Last.fm rule ("half
+ * the track, or four minutes, whichever comes FIRST") and what upstream Web
+ * Scrobbler uses. It binds only above ~6.7 minutes at the default percent, so
+ * ordinary music is untouched, and it removes a multi-hour timer from the
+ * critical path regardless of which explanation is true.
+ *
+ * This makes the flag REACHABLE. It does not decide what gets broadcast: the
+ * long-form branch still requires 80% watched at finalize.
+ */
+export const MAX_SCROBBLE_TIME = 240;
+
 export type DebugLogType = 'log' | 'error' | 'warn' | 'info';
 
 /**
@@ -90,7 +122,7 @@ export function getSecondsToScrobble(
 		return -1;
 	}
 
-	return Math.round((duration * percent) / 100);
+	return Math.min(Math.round((duration * percent) / 100), MAX_SCROBBLE_TIME);
 }
 
 /**

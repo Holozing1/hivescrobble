@@ -113,9 +113,20 @@ const GET_SECONDS_TO_SCROBBLE_DATA = [
 		expected: 95,
 	},
 	{
-		description: 'should return proportional time for long songs',
+		// Was 300 (an uncapped 50% of ten minutes). The threshold is armed with
+		// setTimeout inside an MV3 service worker, so an uncapped percentage
+		// asked a two-hour film for a 72-minute timer that could never fire —
+		// which is why the extension had never scrobbled a single movie or
+		// episode. 240s is also the actual Last.fm rule: half the track OR four
+		// minutes, whichever comes FIRST.
+		description: 'should cap long items at four minutes',
 		args: [600, scrobblePercent],
-		expected: 300,
+		expected: Util.MAX_SCROBBLE_TIME,
+	},
+	{
+		description: 'should stay proportional just below the cap',
+		args: [478, scrobblePercent],
+		expected: 239,
 	},
 ];
 

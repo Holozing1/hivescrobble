@@ -594,7 +594,7 @@ setupBackgroundListeners(
 		fn: (payload, sender) => {
 			const tabId = sender.tab?.id ?? -1;
 			const song = new ClonedSong(payload.song, tabId);
-			void hiveScrobbler.finalize(payload.playSeconds, song);
+			void hiveScrobbler.finalize(payload.playSeconds, song, payload.watchedSeconds);
 			if (tabId >= 0) {
 				void browser.storage.session.remove(`hpf_${tabId}`);
 			}

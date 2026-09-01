@@ -89,6 +89,16 @@ export default class Controller {
 	private shouldHaveScrobbled = false;
 
 	private accumulatedPlaySeconds = 0;
+	/**
+	 * Furthest playback position the connector has reported for this song.
+	 *
+	 * The connector re-reports `currentTime` on every state change, so this
+	 * survives a service-worker restart in a way `accumulatedPlaySeconds`
+	 * cannot: it is re-derived from the page rather than counted in memory.
+	 * High-water rather than last-seen so that pausing, seeking back, or the
+	 * player resetting to 0 at the end cannot shrink it.
+	 */
+	private maxObservedTime = 0;
 	private pendingFinalizeSong: CloneableSong | null = null;
 
 	/**
@@ -894,6 +904,9 @@ export default class Controller {
 			this.currentSong.parsed.isPlaying !== isPlaying;
 
 		this.currentSong.parsed.currentTime = currentTime;
+		if (typeof currentTime === 'number' && Number.isFinite(currentTime)) {
+			this.maxObservedTime = Math.max(this.maxObservedTime, currentTime);
+		}
 		this.currentSong.parsed.isPlaying = isPlaying;
 		this.currentSong.parsed.trackArt = trackArt;
 		this.currentSong.parsed.scrobblingDisallowedReason =
@@ -974,11 +987,13 @@ export default class Controller {
 					type: 'hiveFinalize',
 					payload: {
 						playSeconds: totalPlaySeconds,
+						watchedSeconds: this.maxObservedTime,
 						song: songToFinalize,
 					},
 				});
 			}
 			this.accumulatedPlaySeconds = 0;
+			this.maxObservedTime = 0;
 			this.pendingFinalizeSong = null;
 		}
 
@@ -1320,11 +1335,16 @@ export default class Controller {
 			this.pendingFinalizeSong ?? this.currentSong.getCloneableData();
 		void sendContentMessage({
 			type: 'hiveFinalize',
-			payload: { playSeconds: totalPlaySeconds, song: songToFinalize },
+			payload: {
+				playSeconds: totalPlaySeconds,
+				watchedSeconds: this.maxObservedTime,
+				song: songToFinalize,
+			},
 		});
 		// Zero out so a later resetState doesn't recompute and re-send stale totals.
 		// hive-scrobbler dedups by startTimestamp anyway, but this keeps the math clean.
 		this.accumulatedPlaySeconds = 0;
+		this.maxObservedTime = 0;
 		this.pendingFinalizeSong = null;
 	}
 

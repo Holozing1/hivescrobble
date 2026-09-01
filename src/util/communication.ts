@@ -119,6 +119,17 @@ interface ContentCommunications {
 	hiveFinalize: {
 		payload: {
 			playSeconds: number;
+			/**
+			 * Furthest position the player actually reached, in seconds.
+			 *
+			 * OPTIONAL: a build where the controller does not send it still
+			 * works, falling back to playSeconds. Long-form uses this because
+			 * playSeconds is wall-clock accumulated in the service worker, and
+			 * a worker that Chrome restarts mid-film loses it — which is how a
+			 * two-hour film could be watched to the end and still report a few
+			 * minutes of playback.
+			 */
+			watchedSeconds?: number;
 			song: CloneableSong;
 		};
 		response: void;
