@@ -125,10 +125,31 @@ function announcePresence(): void {
  * graduated to a Hive account (409). Hive (Keychain) users simply never
  * have a guest cookie, so this no-ops for them.
  */
+const PROBE_KEY = 'GuestAuthProbe';
+const PROBE_TTL_MS = 60 * 60 * 1000;
+
 async function syncGuestToken(): Promise<void> {
 	try {
+		// This ran on EVERY scrobble.life document and frame, for everyone, and
+		// the site answers 401 to anyone without a guest cookie — a Hive user
+		// saw one 401 per page load, forever. Two cheap gates: a stored Hive
+		// session means there is no guest cookie to trade (Keychain users never
+		// get one), and a fresh 401 is remembered for an hour rather than
+		// re-asked on the next navigation.
+		if (await getStoredUsername()) {
+			return;
+		}
+		const probe = (await browser.storage.local.get(PROBE_KEY))?.[PROBE_KEY] as
+			| { at?: number; status?: number }
+			| undefined;
+		if (probe?.status === 401 && Date.now() - (probe.at ?? 0) < PROBE_TTL_MS) {
+			return;
+		}
 		const res = await fetch('/api/auth/extension-token', {
 			credentials: 'include',
+		});
+		await browser.storage.local.set({
+			[PROBE_KEY]: { at: Date.now(), status: res.status },
 		});
 		if (res.status === 200) {
 			const d = (await res.json()) as {
