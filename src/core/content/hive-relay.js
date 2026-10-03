@@ -121,3 +121,18 @@
 		}
 	});
 })();
+
+// ⚠ FIREFOX REQUIRES THE INJECTED SCRIPT'S RESULT TO BE STRUCTURED-CLONEABLE.
+// executeScript returns the completion value of the last statement, and Firefox
+// clones it across the MAIN-world boundary; anything it cannot clone fails the
+// whole injection with "result is non-structured-clonable data" — which is what
+// a user hit on Firefox 2026-10-03 when pressing Connect with Keychain, with no
+// scrobbling possible afterwards. Chrome only needs JSON-serialisability and is
+// far more forgiving, so this never showed up there.
+//
+// The IIFE above should already evaluate to undefined, but "should" is doing
+// too much work for something that silently breaks one whole browser: this
+// trailing literal makes the completion value an explicit, unambiguous
+// primitive no matter what the IIFE returns or how the engine evaluates it.
+// Nothing reads it — injectRelay ignores the result entirely.
+true;

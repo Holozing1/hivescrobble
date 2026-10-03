@@ -140,11 +140,22 @@ function ScrobblerDisplay(props: { label: ScrobblerLabel }) {
 										// gone) — try the next candidate. Anything else (Keychain
 										// rejected, user closed popup, network) is real, surface
 										// it and stop.
+										//
+										// 'non-structured-clonable' is Firefox refusing to clone
+										// the injected script's result back across the MAIN-world
+										// boundary. It says nothing about the tab the user picked,
+										// so stopping on it was wrong: a user hit exactly this on
+										// 2026-10-03 and got a dead end instead of the next
+										// candidate. The relay now returns an explicit primitive
+										// so it should not recur, but this stays as the belt —
+										// an injection-shaped failure should never be terminal
+										// while other tabs remain untried.
 										if (
 											msg.includes('error page') ||
 											msg.includes('Cannot access') ||
 											msg.includes('Frame with ID') ||
-											msg.includes('No tab with id')
+											msg.includes('No tab with id') ||
+											msg.includes('non-structured-clonable')
 										) {
 											continue;
 										}
