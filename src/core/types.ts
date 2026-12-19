@@ -74,6 +74,7 @@ export interface State extends BaseState {
 	 * category). Distinct from isPodcast — a true value means "treat as video".
 	 */
 	isVideo?: boolean | null;
+	mediaUncertain?: boolean;
 
 	/**
 	 * For long-form video (movie/TV episode) scrobbles. When set, the kind

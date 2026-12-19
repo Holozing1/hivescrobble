@@ -16,6 +16,7 @@ export interface ParsedSongData extends ProcessedSongData {
 	originUrl?: string | null;
 	isPodcast?: boolean | null;
 	isVideo?: boolean | null;
+	mediaUncertain?: boolean;
 	isPlaying?: boolean | null;
 	currentTime?: number | null;
 	scrobblingDisallowedReason?: DisallowedReason | null;

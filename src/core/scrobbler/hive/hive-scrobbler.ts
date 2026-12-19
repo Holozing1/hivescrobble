@@ -11,13 +11,8 @@ import { sendBackgroundMessage } from '@/util/communication';
 import * as PrivacySecret from '@/core/scrobbler/hive/privacy-secret';
 import * as PrivacyCipher from '@/core/scrobbler/hive/privacy-cipher';
 import * as BrowserStorage from '@/core/storage/browser-storage';
-import {
-	HIVE_PRIVACY_MUSIC,
-	HIVE_PRIVACY_VIDEOS,
-	HIVE_PRIVACY_MOVIES_TV,
-	HIVE_PRIVACY_PODCASTS,
-	type GlobalOptions,
-} from '@/core/storage/options';
+import { keepPrivate } from './media-privacy';
+import type { GlobalOptions } from '@/core/storage/options';
 
 /** Inject hive-relay.js into the MAIN world of the given tab (on-demand). */
 async function injectRelay(tabId: number): Promise<void> {
@@ -275,7 +270,8 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 		// take away what the other already established.
 		const watched = Math.max(
 			playSeconds,
-			typeof watchedSeconds === 'number' && Number.isFinite(watchedSeconds)
+			typeof watchedSeconds === 'number' &&
+				Number.isFinite(watchedSeconds)
 				? watchedSeconds
 				: 0,
 		);
@@ -296,7 +292,10 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 			}
 			await this.markFinalized(contentKey);
 
-			const percentPlayed = Math.min(100, Math.round(watchProgress * 100));
+			const percentPlayed = Math.min(
+				100,
+				Math.round(watchProgress * 100),
+			);
 			void this.broadcastScrobble(song, false, percentPlayed);
 			return;
 		}
@@ -583,12 +582,25 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 			payload.url = url;
 		}
 
+		const options = (await BrowserStorage.getStorage(
+			BrowserStorage.OPTIONS,
+		).get()) as GlobalOptions | null;
+		const privatePlay = keepPrivate(
+			kind,
+			options,
+			song.parsed.mediaUncertain,
+		);
+
 		// Guest (Google) path: POST to scrobble.life's ingest endpoint
 		// instead of an on-chain Keychain broadcast. Plaintext (no
 		// Keychain-derived privacy secret) and no relay/tab needed.
 		if (guest) {
 			if (nowPlaying) {
 				return ServiceCallResult.RESULT_OK;
+			}
+			// Guest ingest cannot encrypt a private play.
+			if (privatePlay) {
+				return ServiceCallResult.ERROR_OTHER;
 			}
 			return await this.ingestAsGuest(guest, payload);
 		}
@@ -616,11 +628,9 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 		// `app`/`kind`/`timestamp` plaintext (chain observers see "@user
 		// scrobbled something of kind=song at HH:MM") and stuffs everything
 		// else into an AES-GCM blob only the user can decrypt.
-		const broadcastPayload = await this.maybeEncryptPayload(
-			username,
-			kind,
-			payload,
-		);
+		const broadcastPayload = privatePlay
+			? await this.encryptPayload(username, kind, payload)
+			: payload;
 		if (broadcastPayload === null) {
 			// Privacy mode requested but no cached secret available — refuse
 			// to broadcast in plaintext (privacy violation) and refuse to
@@ -705,8 +715,7 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 	}
 
 	/**
-	 * If privacy mode is on for this scrobble's kind, returns an encrypted
-	 * envelope payload; otherwise returns the plaintext payload unchanged.
+	 * Wrap a private play in an encrypted envelope.
 	 * Returns `null` when privacy is on but the secret can't be loaded —
 	 * the caller treats that as a hard skip (don't broadcast plaintext).
 	 *
@@ -716,20 +725,11 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 	 * Encrypted blob contains everything else (artist, title, url, duration,
 	 * percent_played, isrc, album, year, season, episode_number, ...).
 	 */
-	private async maybeEncryptPayload(
+	private async encryptPayload(
 		username: string,
 		kind: HiveScrobblePayload['kind'],
 		payload: HiveScrobblePayload & { now_playing?: boolean },
 	): Promise<object | null> {
-		const flag = privacyFlagForKind(kind);
-		const opts = (await BrowserStorage.getStorage(
-			BrowserStorage.OPTIONS,
-		).get()) as GlobalOptions | null;
-		const enabled = !!(opts && opts[flag]);
-		if (!enabled) {
-			return payload;
-		}
-
 		const secret = await PrivacySecret.getCached(username);
 		if (!secret) {
 			return null;
@@ -756,34 +756,5 @@ export default class HiveScrobbler extends BaseScrobbler<'Hive'> {
 			envelope.now_playing = true;
 		}
 		return envelope;
-	}
-}
-
-/**
- * Map a scrobble's kind to the storage key for its privacy toggle.
- * Four buckets:
- *   - song              → MUSIC
- *   - video             → VIDEOS  (non-music YouTube)
- *   - movie / episode   → MOVIES_TV (Netflix, Disney+, etc.)
- *   - podcast           → PODCASTS
- */
-function privacyFlagForKind(
-	kind: HiveScrobblePayload['kind'],
-):
-	| typeof HIVE_PRIVACY_MUSIC
-	| typeof HIVE_PRIVACY_VIDEOS
-	| typeof HIVE_PRIVACY_MOVIES_TV
-	| typeof HIVE_PRIVACY_PODCASTS {
-	switch (kind) {
-		case 'video':
-			return HIVE_PRIVACY_VIDEOS;
-		case 'movie':
-		case 'episode':
-			return HIVE_PRIVACY_MOVIES_TV;
-		case 'podcast':
-			return HIVE_PRIVACY_PODCASTS;
-		case 'song':
-		default:
-			return HIVE_PRIVACY_MUSIC;
 	}
 }

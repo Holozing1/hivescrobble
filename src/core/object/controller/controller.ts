@@ -914,7 +914,7 @@ export default class Controller {
 
 		/**
 		 * The music-vs-video disposition is EVIDENCE, and the evidence arrives
-		 * late. Connector.isVideo() on YouTube reads the player title and
+		 * late. The YouTube connector reads the player title and
 		 * channel out of the DOM and consults YouTube Music's recognition
 		 * lookup — none of which is necessarily available at the instant the
 		 * Song is constructed, which is when this used to be captured, once,
@@ -933,6 +933,10 @@ export default class Controller {
 		 * non-YouTube connector would be reset to `song` on each tick.
 		 */
 		if (isVideo !== undefined && isVideo !== null) {
+			if (newState.mediaUncertain !== undefined) {
+				this.currentSong.parsed.mediaUncertain =
+					newState.mediaUncertain;
+			}
 			this.currentSong.parsed.isVideo = isVideo;
 		}
 		if (isPodcast !== undefined && isPodcast !== null) {

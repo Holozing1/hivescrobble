@@ -1,6 +1,10 @@
 import type { ArtistTrackInfo, TrackInfoWithAlbum } from '@/core/types';
 
-export {};
+import {
+	classifyYouTube,
+	looksLikeMusicSignal,
+	looksLikeNonMusicVideo,
+} from '@/util/youtube-kind';
 
 /**
  * Quick links to debug and test the connector:
@@ -197,7 +201,10 @@ Connector.getTimeInfo = () => {
 	// web-scrobbler with no duration and no position for the entire video,
 	// which is why chaptered videos scrobbled with percent_played = 0 and
 	// without a real playback threshold to gate on.
-	if (videoElement && !(areChaptersAvailable() && chaptersAreSeparateTracks())) {
+	if (
+		videoElement &&
+		!(areChaptersAvailable() && chaptersAreSeparateTracks())
+	) {
 		let { currentTime, duration, playbackRate } = videoElement;
 
 		currentTime /= playbackRate;
@@ -219,216 +226,12 @@ Connector.getOriginUrl = () => {
 	return `https://youtu.be/${videoId}`;
 };
 
-// Title/channel-based override that flips isVideo()=true when a video looks
-// like non-music content even if YouTube's `category` metadata says Music
-// or is unreachable. Category is set by the uploader and isn't reliable —
-// a movie studio uploads a trailer to a music-categorised channel, a
-// gaming channel mislabels itself, the category fetch times out, etc.
-//
-// Two tiers of detection:
-//
-//   * Strong title patterns ("Official Trailer", "Tier List", "Let's Play")
-//     fire alone — these almost never appear in real song titles, so the
-//     false-positive risk is acceptable.
-//   * Weak title keywords ("trailer", "teaser", "review", "podcast") fire
-//     only when paired with a non-music channel signal — covers cases
-//     where the title alone is ambiguous ("Teaser" by Twice is a song;
-//     "Teaser" uploaded by Marvel Entertainment is not).
-//
-// When extending: prefer adding strong patterns over weak ones. A song
-// being misclassified as video is annoying but recoverable; the reverse
-// is the bug we're fixing here. Keep this in sync with the streamer-side
-// regex in zingit-web/lib/hive-scrobbles.ts (LOOKS_LIKE_VIDEO_RE) so the
-// ISRC auto-correction respects the same classifications.
-const STRONG_NON_MUSIC_TITLE_PATTERNS: RegExp[] = [
-	// Movie / TV trailers
-	/\bofficial\s+trailer\b/i,
-	/\bteaser\s+trailer\b/i,
-	/\bfinal\s+trailer\b/i,
-	/\b(red|green)\s+band\s+trailer\b/i,
-	/\bfirst\s+look\s+trailer\b/i,
-	/\bnew\s+trailer\b/i,
-	/\bmovie\s+trailer\b/i,
-	/\bextended\s+trailer\b/i,
-	/\btv\s+spot\b/i,
-	// Reactions, reviews, rankings
-	/\breact(ing|s|ion)\s+to\b/i,
-	/\btier\s+list\b/i,
-	/\btop\s+\d+\s+(best|worst|greatest)\b/i,
-	// Gaming — generic verbs
-	/\blet'?s\s+play\b/i,
-	/\bplaythrough\b/i,
-	/\bwalkthrough\b/i,
-	/\bspeedrun\b/i,
-	/\bworld\s+record\b/i,
-	/\bgameplay\s+(trailer|walkthrough|preview)\b/i,
-	// Gaming — common game titles. Anything containing these strongly
-	// implies gaming content even on a channel with miscategorised
-	// metadata (e.g. shroud's Counter-Strike highlights uploaded under
-	// a non-Gaming YouTube category).
-	/\bcounter[- ]?strike\b/i,
-	/\b(cs:?go|cs2)\b/i,
-	/\bvalorant\b/i,
-	/\bfortnite\b/i,
-	/\bminecraft\b/i,
-	/\bleague\s+of\s+legends\b/i,
-	/\b(apex\s+legends|apex\s+gameplay)\b/i,
-	/\bdota\s*2?\b/i,
-	/\bcall\s+of\s+duty\b/i,
-	/\b(cod\s+(warzone|mw\d+|black\s+ops))\b/i,
-	/\boverwatch\s*2?\b/i,
-	/\b(gta\s*[v\d]|grand\s+theft\s+auto)\b/i,
-	/\bcyberpunk\s*2077\b/i,
-	/\b(world\s+of\s+warcraft|wow\s+(raid|dungeon|pvp))\b/i,
-	/\brocket\s+league\b/i,
-	/\belden\s+ring\b/i,
-	/\bzelda\b/i,
-	/\bpokemon\b/i,
-	/\bmario\s+(kart|party|odyssey)\b/i,
-	/\bsmash\s+(bros|ultimate)\b/i,
-	// Podcasts / interviews
-	/\b(podcast|episode|ep)\.?\s*#?\s*\d+\b/i,
-	/\bfull\s+(podcast|episode|interview)\b/i,
-	/\bjoe\s+rogan\s+experience\b/i,
-	// Tutorials / explanations
-	/\bhow\s+to\s+\w+/i,
-	/\b(tutorial|deep\s+dive|breakdown|explained)\b/i,
-	// Vlogs / lifestyle
-	/\bday\s+in\s+the\s+life\b/i,
-	/\bvlogmas\b/i,
-	// Live / streaming
-	/\b(live\s+stream|livestream|streaming\s+now)\b/i,
-	// Documentaries / behind-the-scenes
-	/\b(behind\s+the\s+scenes|making\s+of)\b/i,
-	/\bfull\s+documentary\b/i,
-	// Tech / unboxings
-	/\b(unboxing|hands-on\s+review)\b/i,
-];
-
-// Songs are almost always 2-7 minutes; anything dramatically longer that
-// doesn't have an explicit music signal (Topic / VEVO channel, "Official
-// Music Video" in title) is overwhelmingly likely to be non-music
-// long-form content (gaming streams, podcasts, vlogs, full documentaries,
-// talk-show clips).
-//
-// Two thresholds:
-//   - 15 min: hard cap. Anything past this without a positive music
-//     signal is treated as non-music. Catches gaming/podcast streams.
-//   - 8 min: soft cap. Triggers stricter scrutiny — requires explicit
-//     music signal (Topic/VEVO/Records channel, "Official Music Video"
-//     etc.) before the connector accepts as music. Catches talk-show
-//     clips (~8-12 min) that slip past the hard cap.
-const LONG_FORM_THRESHOLD_SEC = 15 * 60;
-const MEDIUM_FORM_THRESHOLD_SEC = 8 * 60;
-
-const MUSIC_CHANNEL_HINTS = [
-	/\bvevo\b/i,
-	/\s+-\s+topic$/i,
-	/\brecords?$/i,
-	/\bofficial\s+music$/i,
-];
-
-const MUSIC_TITLE_HINTS = [
-	/\bofficial\s+music\s+video\b/i,
-	/\bofficial\s+(audio|video|lyric\s+video)\b/i,
-	/\b(lyric|lyrics)\s+video\b/i,
-	/\bremix\b/i, // remixes are generally still music
-];
-
-function looksLikeMusicSignal(
-	title: string | null | undefined,
-	channel: string | null | undefined,
-): boolean {
-	if (channel && MUSIC_CHANNEL_HINTS.some((re) => re.test(channel))) {
-		return true;
-	}
-	if (title && MUSIC_TITLE_HINTS.some((re) => re.test(title))) {
-		return true;
-	}
-	return false;
-}
-
 function getCurrentVideoDurationSec(): number | null {
 	const v = document.querySelector(videoSelector) as HTMLVideoElement | null;
 	if (!v || !isFinite(v.duration) || v.duration <= 0) {
 		return null;
 	}
 	return v.duration / (v.playbackRate || 1);
-}
-
-const NON_MUSIC_CHANNEL_PATTERNS: RegExp[] = [
-	// Movie studios + aggregators
-	/movieclips/i,
-	/marvel\s*(entertainment|studios)?/i,
-	/warner\s+bros/i,
-	/sony\s+pictures/i,
-	/universal\s+pictures/i,
-	/20th\s+century/i,
-	/paramount\s+pictures/i,
-	/lionsgate/i,
-	/disney(\s|$)/i,
-	/pixar/i,
-	/apple\s+tv/i,
-	/amazon\s+mgm/i,
-	/rotten\s+tomatoes/i,
-	/ign\s+movies/i,
-	/fandango/i,
-	/kinocheck/i,
-	/netflix/i,
-	/\bhbo\b/i,
-	/hulu/i,
-	/\ba24\b/i,
-	// Late-night / talk shows. Add by show name; their official YouTube
-	// uploads use these channel names exactly. Without these patterns, a
-	// 10-min Late Show clip with a "Trump: ... | When ... | Don't ..." title
-	// got misparsed as song "Trump — I Don't Think About Anybody".
-	/\blate\s+show\b/i,
-	/\btonight\s+show\b/i,
-	/\bdaily\s+show\b/i,
-	/\bsaturday\s+night\s+live\b/i,
-	/\bsnl\b/i,
-	/\blate\s+late\s+show\b/i,
-	/\bjimmy\s+(kimmel|fallon)\b/i,
-	/\bjames\s+corden\b/i,
-	/\bconan\s+o'?brien\b/i,
-	/\bstephen\s+colbert\b/i,
-	/\bseth\s+meyers\b/i,
-	/\btrevor\s+noah\b/i,
-	/\bjohn\s+oliver\b/i,
-	/\blast\s+week\s+tonight\b/i,
-	// Common non-music patterns in channel names
-	/\bgaming\b/i,
-	/\bplays\b/i,
-	/\bgameplay\b/i,
-	/\bpodcast\b/i,
-	/\bnews\b/i,
-	/\btech\b/i,
-	/\breviews?\b/i,
-];
-
-const WEAK_NON_MUSIC_TITLE_KEYWORDS =
-	/\b(trailer|teaser|review|reviewing|interview|podcast|vlog|reaction|gameplay|highlights?|montage)\b/i;
-
-// Talk-show / late-night titles almost always carry 2+ pipe separators
-// (e.g. "Trump: ... | When Does The President Sleep? | Don't Worry About
-// Hantavirus"). Music titles essentially never structure themselves this
-// way. Three or more ` | ` chunks AND no music signal → treat as non-music.
-const MULTI_PIPE_TITLE = /(?:\s\|\s.+){2,}/;
-
-function looksLikeNonMusicVideo(
-	title: string | null | undefined,
-	channel: string | null | undefined,
-): boolean {
-	if (!title) {
-		return false;
-	}
-	if (STRONG_NON_MUSIC_TITLE_PATTERNS.some((re) => re.test(title))) {
-		return true;
-	}
-	if (channel && NON_MUSIC_CHANNEL_PATTERNS.some((re) => re.test(channel))) {
-		return WEAK_NON_MUSIC_TITLE_KEYWORDS.test(title);
-	}
-	return false;
 }
 
 function getCurrentVideoTitle(): string | null {
@@ -445,78 +248,29 @@ function getCurrentChannelName(): string | null {
 	return el?.textContent?.trim() || null;
 }
 
-// Non-music YouTube video — three independent paths return true:
-//   1. title/channel matches a non-music pattern (looksLikeNonMusicVideo)
-//   2. YouTube's category metadata says non-Music
-//   3. duration > 15 min AND no explicit music signal in title/channel —
-//      catches long-form content (gaming streams, podcasts, vlogs) that
-//      slips through the keyword list. The "no music signal" guard
-//      prevents false positives on extended remixes / DJ sets that are
-//      genuinely music.
-//
-// Returns false during the brief window after page load while category
-// fetches; controller re-reads state on later ticks, so it flips once
-// the cache fills.
-Connector.isVideo = () => {
-	const title = getCurrentVideoTitle();
-	const channel = getCurrentChannelName();
-	if (looksLikeNonMusicVideo(title, channel)) {
-		return true;
-	}
-
-	// YouTube Music recognition (Content-ID musicVideoType) — the
-	// authoritative "is this a music recording?" signal. Trust it over the
-	// weaker category/duration/channel heuristics below: it rescues real
-	// songs they'd mis-flag as video (a track on a personal/non-VEVO channel,
-	// a long song/mix/DJ set). POSITIVE-ONLY — absence of recognition does
-	// NOT imply non-music (indie/live tracks aren't in YT Music's graph), so
-	// we fall through when unrecognised. Runs AFTER the strong non-music
-	// patterns above so a "X reaction"/"official trailer" that picks up a UGC
-	// audio match still stays video. Kicks the lookup once per video
-	// (idempotent + cached); fills on a later tick if still pending.
+// Read the unfiltered title. The metadata filter later removes clues such
+// as "Official Music Video". Chapter splitting still has its own stricter gate.
+Connector.getMediaClassification = () => {
 	getTrackInfoFromYoutubeMusic();
-	const ytMusic = getTrackInfoFromYoutubeMusicCache[getVideoId() ?? ''];
-	if (ytMusic?.done && ytMusic.recognisedByYtMusic) {
-		return false;
-	}
-
+	const info = getTrackInfoFromYoutubeMusicCache[getVideoId() ?? ''];
 	const category = getVideoCategory();
-	if (
-		category != null &&
-		category !== categoryPending &&
-		category !== categoryMusic
-	) {
-		return true;
-	}
-
-	const durationSec = getCurrentVideoDurationSec();
-	if (durationSec != null && durationSec > LONG_FORM_THRESHOLD_SEC) {
-		if (!looksLikeMusicSignal(title, channel)) {
-			return true;
-		}
-	}
-
-	// Medium-form gate: 8-15 min clips need a positive music signal to
-	// be accepted. Catches talk-show / late-night clips that slip past
-	// the 15-min hard cap with titles parseable as song-like strings.
-	if (durationSec != null && durationSec > MEDIUM_FORM_THRESHOLD_SEC) {
-		if (!looksLikeMusicSignal(title, channel)) {
-			return true;
-		}
-	}
-
-	// Multi-pipe title heuristic — talk-show formats almost always
-	// chain 2+ pipe-separated segments, music titles essentially never
-	// do. Treat as non-music when both signals match.
-	if (
-		title &&
-		MULTI_PIPE_TITLE.test(title) &&
-		!looksLikeMusicSignal(title, channel)
-	) {
-		return true;
-	}
-
-	return false;
+	return classifyYouTube({
+		title: getCurrentVideoTitle() ?? '',
+		channel: getCurrentChannelName() ?? '',
+		duration: getCurrentVideoDurationSec(),
+		category:
+			category == null || category === categoryPending
+				? 'pending'
+				: category === categoryUnknown
+					? 'unknown'
+					: category === categoryMusic
+						? 'music'
+						: 'other',
+		recognised:
+			info?.done && !info.lookupFailed
+				? !!info.recognisedByYtMusic
+				: null,
+	});
 };
 
 Connector.getTrackArt = () => {
@@ -588,7 +342,7 @@ Connector.scrobblingDisallowedReason = () => {
 			// uploads, and no setting rescued those, so never block them.
 			//
 			// Otherwise the video isn't music by either signal. If
-			// scrobbleNonMusicVideos is on, fall through — Connector.isVideo()
+			// scrobbleNonMusicVideos is on, fall through — the classifier
 			// returns true for non-music categories, so the hive scrobbler
 			// will tag it as kind=video and it'll land in the videos history
 			// instead of polluting the music feed.

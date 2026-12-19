@@ -363,6 +363,12 @@ export default class BaseConnector {
 	 */
 	public isVideo: () => boolean | null = () => false;
 
+	// YouTube reports uncertainty alongside its label in the same DOM read.
+	public getMediaClassification: () => {
+		isVideo: boolean | null;
+		uncertain: boolean;
+	} = () => ({ isVideo: this.isVideo(), uncertain: false });
+
 	/**
 	 * For long-form video connectors (Netflix, Disney+, etc.) — what kind of
 	 * scrobble this is. Movies and TV episodes are routed differently in the
@@ -689,6 +695,7 @@ export default class BaseConnector {
 		trackArt: null,
 		isPodcast: false,
 		isVideo: false,
+		mediaUncertain: false,
 		originUrl: null,
 		scrobblingDisallowedReason: null,
 		videoKind: null,
@@ -954,6 +961,7 @@ export default class BaseConnector {
 		};
 
 		this.getCurrentState = () => {
+			const media = this.getMediaClassification();
 			const newState = {
 				albumArtist: this.getAlbumArtist(),
 				uniqueID: this.getUniqueID(),
@@ -961,7 +969,8 @@ export default class BaseConnector {
 				currentTime: this.getCurrentTime(),
 				isPlaying: this.isPlaying(),
 				isPodcast: this.isPodcast(),
-				isVideo: this.isVideo(),
+				isVideo: media.isVideo,
+				mediaUncertain: media.uncertain,
 				originUrl: this.getOriginUrl(),
 				scrobblingDisallowedReason: this.scrobblingDisallowedReason(),
 				videoKind: this.getVideoKind(),
